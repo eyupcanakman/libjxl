@@ -4508,6 +4508,49 @@ TEST(DecodeTest, InputHandlingTestStreaming) {
   }
 }
 
+TEST(DecodeTest, NoiseStreamingTest) {
+  size_t xsize = 123;
+  size_t ysize = 77;
+  std::vector<uint8_t> pixels = jxl::test::GetSomeTestImage(xsize, ysize, 3, 0);
+  jxl::TestCodestreamParams params;
+  params.cparams.photon_noise_iso = 3200;
+  std::vector<uint8_t> data = jxl::CreateTestJXLCodestream(
+      jxl::Bytes(pixels.data(), pixels.size()), xsize, ysize, 3, params);
+  JxlPixelFormat format = {3, JXL_TYPE_UINT8, JXL_LITTLE_ENDIAN, 0};
+
+  const auto decode = [&](size_t increment) {
+    std::vector<uint8_t> out(xsize * ysize * 3);
+    JxlDecoderPtr dec = JxlDecoderMake(nullptr);
+    EXPECT_EQ(JXL_DEC_SUCCESS,
+              JxlDecoderSubscribeEvents(dec.get(), JXL_DEC_FULL_IMAGE));
+    size_t pos = 0;
+    size_t avail_in = std::min(increment, data.size());
+    for (;;) {
+      EXPECT_EQ(JXL_DEC_SUCCESS,
+                JxlDecoderSetInput(dec.get(), data.data() + pos, avail_in));
+      JxlDecoderStatus status = JxlDecoderProcessInput(dec.get());
+      size_t remaining = JxlDecoderReleaseInput(dec.get());
+      pos += avail_in - remaining;
+      avail_in = remaining;
+      if (status == JXL_DEC_NEED_IMAGE_OUT_BUFFER) {
+        EXPECT_EQ(JXL_DEC_SUCCESS,
+                  JxlDecoderSetImageOutBuffer(dec.get(), &format, out.data(),
+                                              out.size()));
+      } else if (status == JXL_DEC_NEED_MORE_INPUT &&
+                 pos + avail_in < data.size()) {
+        avail_in = std::min(avail_in + increment, data.size() - pos);
+      } else {
+        EXPECT_EQ(JXL_DEC_FULL_IMAGE, status);
+        break;
+      }
+    }
+    return out;
+  };
+
+  // The noise seed must not depend on where the input is split.
+  EXPECT_EQ(decode(data.size()), decode(1));
+}
+
 TEST(DecodeTest, FlushTest) {
   // Size large enough for multiple groups, required to have progressive
   // stages
