@@ -3292,6 +3292,68 @@ TEST(DecodeTest, SkipFrameTest) {
   JxlDecoderDestroy(dec);
 }
 
+TEST(DecodeTest, SkipFrameWithDCFrameTest) {
+  JxlMemoryManager* memory_manager = jxl::test::MemoryManager();
+  size_t xsize = 90;
+  size_t ysize = 120;
+  constexpr size_t num_frames = 4;
+  JxlPixelFormat format = {3, JXL_TYPE_UINT16, JXL_BIG_ENDIAN, 0};
+
+  auto io = jxl::make_unique<jxl::CodecInOut>(memory_manager);
+  ASSERT_TRUE(io->SetSize(xsize, ysize));
+  io->metadata.m.SetUintSamples(16);
+  io->metadata.m.color_encoding = jxl::ColorEncoding::SRGB(false);
+  io->metadata.m.have_animation = true;
+  io->frames.clear();
+  for (size_t i = 0; i < num_frames; ++i) {
+    std::vector<uint8_t> frame =
+        jxl::test::GetSomeTestImage(xsize, ysize, 3, i);
+    jxl::ImageBundle bundle(memory_manager, &io->metadata.m);
+    EXPECT_TRUE(ConvertFromExternal(jxl::Bytes(frame.data(), frame.size()),
+                                    xsize, ysize,
+                                    jxl::ColorEncoding::SRGB(/*is_gray=*/false),
+                                    /*bits_per_sample=*/16, format,
+                                    /*pool=*/nullptr, &bundle));
+    bundle.duration = 5 + i;
+    io->frames.push_back(std::move(bundle));
+  }
+
+  jxl::CompressParams cparams;
+  cparams.speed_tier = jxl::SpeedTier::kThunder;
+  cparams.progressive_dc = 1;
+  std::vector<uint8_t> compressed;
+  EXPECT_TRUE(jxl::test::EncodeFile(cparams, io.get(), &compressed));
+
+  JxlDecoderPtr dec = JxlDecoderMake(nullptr);
+  const auto decode = [&](size_t first_frame) {
+    std::vector<std::vector<uint8_t>> frames;
+    EXPECT_EQ(JXL_DEC_SUCCESS,
+              JxlDecoderSubscribeEvents(dec.get(), JXL_DEC_FULL_IMAGE));
+    EXPECT_EQ(JXL_DEC_SUCCESS, JxlDecoderSetInput(dec.get(), compressed.data(),
+                                                  compressed.size()));
+    JxlDecoderSkipFrames(dec.get(), first_frame);
+    for (size_t i = first_frame; i < num_frames; ++i) {
+      std::vector<uint8_t> pixels(xsize * ysize * 6);
+      EXPECT_EQ(JXL_DEC_NEED_IMAGE_OUT_BUFFER,
+                JxlDecoderProcessInput(dec.get()));
+      EXPECT_EQ(JXL_DEC_SUCCESS,
+                JxlDecoderSetImageOutBuffer(dec.get(), &format, pixels.data(),
+                                            pixels.size()));
+      EXPECT_EQ(JXL_DEC_FULL_IMAGE, JxlDecoderProcessInput(dec.get()));
+      frames.push_back(std::move(pixels));
+    }
+    return frames;
+  };
+
+  std::vector<std::vector<uint8_t>> frames = decode(0);
+  // The frame dependencies are known after the rewind, so the DC frames of the
+  // skipped frames are not decoded.
+  JxlDecoderRewind(dec.get());
+  std::vector<std::vector<uint8_t>> last_frames = decode(2);
+  EXPECT_EQ(frames[2], last_frames[0]);
+  EXPECT_EQ(frames[3], last_frames[1]);
+}
+
 TEST(DecodeTest, SkipFrameWithBlendingTest) {
   JxlMemoryManager* memory_manager = jxl::test::MemoryManager();
   size_t xsize = 90;

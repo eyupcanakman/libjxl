@@ -1303,12 +1303,6 @@ JxlDecoderStatus JxlDecoderProcessCodestream(JxlDecoder* dec) {
                           frame_dim.ysize_upsampled_padded)) {
         return JXL_INPUT_ERROR("frame is too large");
       }
-      int output_type =
-          dec->preview_frame ? JXL_DEC_PREVIEW_IMAGE : JXL_DEC_FULL_IMAGE;
-      bool output_needed = ((dec->events_wanted & output_type) != 0);
-      if (output_needed) {
-        JXL_API_RETURN_IF_ERROR(dec->frame_dec->InitFrameOutput());
-      }
       dec->remaining_frame_size = dec->frame_dec->SumSectionSizes();
 
       dec->frame_stage = FrameStage::kTOC;
@@ -1414,6 +1408,9 @@ JxlDecoderStatus JxlDecoderProcessCodestream(JxlDecoder* dec) {
 
       // If we don't need pixels, we can skip actually decoding the frames.
       if (dec->preview_frame || (dec->events_wanted & JXL_DEC_FULL_IMAGE)) {
+        // Only for frames that get decoded. The DC frame of a frame that is
+        // skipped entirely may have been skipped too.
+        JXL_API_RETURN_IF_ERROR(dec->frame_dec->InitFrameOutput());
         dec->frame_stage = FrameStage::kFull;
       } else if (!dec->is_last_total) {
         dec->frame_stage = FrameStage::kHeader;
